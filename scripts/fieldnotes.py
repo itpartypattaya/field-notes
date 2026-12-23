@@ -45,21 +45,35 @@ SECRET_PATTERNS = [
     ("ключ AWS", re.compile(r"(?<![A-Z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Z0-9])")),
     ("ключ Google API", re.compile(r"(?<![\w-])AIza[0-9A-Za-z_-]{35}")),
     ("приватный ключ", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
-    ("токен Telegram-бота", re.compile(r"(?<![\w-])\d{8,10}:" + _TOK + r"{35}(?!" + _TOK + r")")),
+    ("токен npm", re.compile(r"(?<![\w-])npm_[A-Za-z0-9]{30,}")),
+    # в URL Bot API токен стоит вплотную к «bot»: …/bot<id>:<токен>/sendMessage
+    ("токен Telegram-бота", re.compile(r"(?:(?<![\w-])|(?<=bot))\d{8,10}(?::|%3[Aa])" + _TOK + r"{35}(?!" + _TOK + r")")),
     ("Bearer-токен", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{20,}")),
+    ("Basic-авторизация", re.compile(r"""(?i)(?P<keep>\bauthorization["']?\s*[:=]\s*["']?basic\s+)[A-Za-z0-9+/=_-]{8,}""")),
+    # значение-подстановка ($VAR, <…>, ***, None, os.environ…) — не секрет
+    ("пароль", re.compile(r"""(?i)(?P<keep>(?:password|passwd)\s*=(?!=)\s*)"""
+                          r"""(?!["']?(?:[$<*%{.…]|(?:none|null|true|false)\b|os\.|process\.env))"""
+                          r"""(?:"[^"\n]+"|'[^'\n]+'|[^\s"'`&;,|<>)]+)""")),
     ("JWT", re.compile(r"(?<![\w-])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
 ]
 PEM_BLOCK = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)",
                        re.DOTALL)
-# имя пользователя в пути: без пробелов — до разделителя; с пробелами — только если дальше идёт
-# разделитель («C:\Users\Anton Vaskov\x»), иначе слово после пробела — уже обычный текст
-_USER = r"""(?:[^\\/\s"'`<>|]+(?: [^\\/\s"'`<>|]+)+(?=[\\/])|[^\\/\s"'`<>|]+)"""
+# имя пользователя в пути: без пробелов — до разделителя; с пробелами — ещё одно-два слова, если сразу за
+# ними идёт такой же разделитель («C:\Users\Anton Vaskov\x»), иначе слово после пробела — уже обычный текст
+_NAME = r"""[^\\/\s"'`<>|:;,=]+"""
+_LINK_WORD = r"(?:а|и|в|во|на|с|к|о|у|из|не|но|или|для|по|the|a|and|or|in|to|of|is|at|on|from|for|with)"
+
+
+def _user(separator, word=rf"(?!{_LINK_WORD}\s){_NAME}"):
+    return rf"(?:{_NAME}(?: {word}){{1,2}}(?={separator})|{_NAME})"
+
+
 MASKS = [
-    (re.compile(r"/[a-zA-Z]/Users/" + _USER), "~"),                    # Git Bash: /c/Users/<имя>
-    (re.compile(r"[A-Za-z]:[\\/]+Users[\\/]+" + _USER, re.IGNORECASE), "~"),
+    (re.compile(r"/[a-zA-Z]/Users/" + _user("/")), "~"),               # Git Bash: /c/Users/<имя>
+    (re.compile(r"[A-Za-z]:([\\/])+Users[\\/]+" + _user(r"\1"), re.IGNORECASE), "~"),
     (re.compile(r"\b[A-Za-z]--Users-[^\s/\\]+"), "~"),                  # слаг проекта Claude: C--Users-<имя>-… целиком
-    (re.compile(r"/home/" + _USER), "~"),
-    (re.compile(r"/Users/" + _USER), "~"),
+    (re.compile(r"/home/" + _user("/", rf"[A-ZА-ЯЁ]{_NAME}")), "~"),    # в Linux пробел в имени — редкость
+    (re.compile(r"/Users/" + _user("/")), "~"),
     (re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"), "<ip>"),
     (re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+"), "<email>"),
     (re.compile(r"-100\d{6,}"), "<chat_id>"),
@@ -438,6 +452,13 @@ def _h1(body):
 # lint
 # ---------------------------------------------------------------------------
 
+def missing_fields(meta):
+    out = [f"нет поля '{key}'" for key in REQUIRED if meta.get(key) in (None, "", [])]
+    if meta.get("status") == "fixed-upstream" and not meta.get("upstream"):
+        out.append("fixed-upstream без ссылки upstream")
+    return out
+
+
 def lint(ctx, notes):
     """[(уровень, где, сообщение)], уровень — 'error' или 'warn'."""
     out = []
@@ -449,9 +470,7 @@ def lint(ctx, notes):
         if not note.meta:
             continue
         m = note.meta
-        for key in REQUIRED:
-            if m.get(key) in (None, "", []):
-                out.append(("error", where, f"нет поля '{key}'"))
+        out.extend(("error", where, problem) for problem in missing_fields(m))
         if m.get("schema_version") not in (None, "") and m.get("schema_version") not in SUPPORTED_SCHEMAS:
             out.append(("error", where, f"schema_version {m.get('schema_version')!r} не поддерживается "
                                         f"(эта версия скрипта понимает {', '.join(map(str, SUPPORTED_SCHEMAS))})"))
@@ -464,8 +483,6 @@ def lint(ctx, notes):
                 out.append(("error", where, f"{key} должно быть YYYY-MM-DD"))
         if note.date("updated") and note.date("date") and note.date("updated") < note.date("date"):
             out.append(("error", where, "updated раньше date"))
-        if m.get("status") == "fixed-upstream" and not m.get("upstream"):
-            out.append(("error", where, "fixed-upstream без ссылки upstream"))
         if not re.match(r"^\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]*$", note.id):
             out.append(("warn", where, "имя файла должно быть YYYY-MM-DD-slug.md"))
         for key in ("title", "summary"):
@@ -485,7 +502,8 @@ def lint(ctx, notes):
                 out.append(("warn", where, f"needs-verification дольше {VERIFY_DAYS} дней — проверь или закрой"))
         slugs.setdefault(note.id[11:], []).append(note.id)
         for link in re.findall(r"\]\(([^)\s#]+)(?:#[^)]*)?\)", note.body):
-            if "://" in link or link.startswith(("mailto:", "~", "/")) or re.match(r"^[A-Za-z]:", link):
+            # абсолютные пути не проверяем; `\\сервер\папка` к тому же увёл бы проверку в сеть
+            if "://" in link or link.startswith(("mailto:", "~", "/", "\\")) or re.match(r"^[A-Za-z]:", link):
                 continue
             if not (note.path.parent / link).exists():
                 out.append(("warn", where, f"битая ссылка: {link}"))
@@ -555,12 +573,29 @@ def render_index(notes, current=""):
     return head.rstrip("\n") + "\n\n" + INDEX_MARKER + "\n\n" + "\n".join(table) + "\n"
 
 
+def save_old_index(store, text):
+    """Копия индекса, который вели руками, рядом с новым: в его таблице может быть то, чего нет в заметках.
+    Чужой файл с этим именем не трогаем, вторую копию того же текста не плодим."""
+    n = 1
+    while True:
+        path = store / ("INDEX.old.md" if n == 1 else f"INDEX.old-{n}.md")
+        if not path.exists():
+            atomic_write(path, text)
+            print(f"старый индекс сохранён: {path}", file=sys.stderr)
+            return
+        if path.read_bytes() == text.encode("utf-8"):
+            return
+        n += 1
+
+
 def write_index(ctx):
     notes = load_notes(ctx)
     current = ctx.index_path.read_text(encoding="utf-8") if ctx.index_path.is_file() else ""
     text = render_index(notes, current)
     changed = text != current.replace("\r\n", "\n")
     if changed:
+        if current.strip() and INDEX_MARKER not in current and _index_head(current).strip() != current.strip():
+            save_old_index(ctx.store, current)
         atomic_write(ctx.index_path, text)
     return len(notes), changed
 
@@ -671,7 +706,7 @@ def _similar(notes, title, limit=3):
 def mask(text):
     text = PEM_BLOCK.sub("<redacted private key>", text)
     for _, pattern in SECRET_PATTERNS:
-        text = pattern.sub("<redacted>", text)
+        text = pattern.sub(lambda m: m.groupdict().get("keep", "") + "<redacted>", text)
     for pattern, repl in MASKS:
         text = pattern.sub(repl, text)
     return text
@@ -690,7 +725,7 @@ def issue_draft(note):
     version = str(note.get("tool_version") or "").strip()
     parts = [
         "<!-- ЧЕРНОВИК от field-notes. Ничего не опубликовано. Маска ловит только очевидное "
-        "(ключи, токены, домашние пути, IPv4, email, chat id) — прочитай каждую строку до публикации. "
+        "(ключи, токены, password=…, домашние пути, IPv4, email, chat id) — прочитай каждую строку до публикации. "
         "Для англоязычного трекера переведи. -->",
         f"## {note.title}", "",
         f"**Version:** {version or '_укажи версию инструмента_'}", "",
@@ -712,17 +747,18 @@ _STATUS_MAP = {"fixed locally": "workaround", "workaround": "workaround", "needs
                "needs-verification": "needs-verification", "obsolete": "obsolete", "promoted": "promoted",
                "promoted to skill": "promoted", "active": "active", "deferred": "active",
                "fixed upstream": "fixed-upstream", "fixed-upstream": "fixed-upstream", "fixed": "workaround"}
+_STATUS_RE = re.compile("|".join(sorted(map(re.escape, _STATUS_MAP), key=len, reverse=True)))
+# то, что в части Date понятно целиком: даты, «обн.», «обновлено», «дополнения»
+_DATES_ONLY = re.compile(r"[\d\s.,:;·()и-]|обн(?:овлен(?:[оаы]|ие|ия)?)?(?![а-яё])|дополнен(?:ие|ия|о)(?![а-яё])",
+                         re.IGNORECASE)
 # старый формат: первая непустая строка — `# Заголовок`, следующая непустая — строка метаданных;
 # в любом другом месте (пример в блоке кода, цитата) такую строку не трогаем
 _LEGACY_HEAD = re.compile(r"\A\s*(#[ \t]+[^\n]+)\n(?:[ \t]*\n)*(-\s+\*\*Date:\*\*[^\n]*)(?:\n|\Z)")
 
 
 def _map_status(raw):
-    raw = str(raw or "").strip().lower()
-    for key in sorted(_STATUS_MAP, key=len, reverse=True):
-        if raw.startswith(key):
-            return _STATUS_MAP[key]
-    return "active"
+    m = _STATUS_RE.match(str(raw or "").strip().lower())
+    return _STATUS_MAP[m.group()] if m else "active"
 
 
 def _clean_md(text):
@@ -736,6 +772,8 @@ def read_legacy_index(index_path):
         lines = Path(index_path).read_text(encoding="utf-8").splitlines()
     except OSError:
         return rows
+    except UnicodeDecodeError:
+        raise FieldNotesError(f"{index_path} не в UTF-8 — пересохрани его в UTF-8, ничего не записано") from None
     for line in lines:
         if not line.startswith("|"):
             continue
@@ -777,13 +815,16 @@ def _dates_after(base, texts):
 
 
 def migrate_note(path, index_rows):
-    """(новый текст или None, проблемы) для заметки старого формата; уже мигрированная — (None, [])."""
-    text = Path(path).read_text(encoding="utf-8").replace("\r\n", "\n").lstrip("\ufeff")
+    """(новый текст, meta, замечания); текст None — заметку переносить нельзя, причина в замечаниях.
+    У заметки, которая уже с frontmatter, текст не меняется."""
+    try:
+        text = Path(path).read_text(encoding="utf-8").replace("\r\n", "\n").lstrip("\ufeff")
+    except UnicodeDecodeError:
+        return None, {}, ["файл не в UTF-8 — пересохрани его в UTF-8 и повтори"]
     stem = Path(path).stem
     if re.match(r"---[ \t]*$", text.split("\n", 1)[0]):
-        # уже frontmatter (или битый frontmatter) — не переписываем, битый отдаём как проблему
-        _, _, _, errors = split_frontmatter(text)
-        return None, errors or []
+        meta, _, _, errors = split_frontmatter(text)
+        return (None, {}, ["битый frontmatter: " + "; ".join(errors)]) if errors else (text, meta, [])
     problems = []
     row = index_rows.get(stem, {})
     head = _LEGACY_HEAD.match(text)
@@ -794,12 +835,13 @@ def migrate_note(path, index_rows):
         or _clean_md(re.sub(r"\[(.*)\]\(.*\)", r"\1", row.get("note", ""))) or stem
     date = stem[:10] if _DATE_RE.match(stem[:10]) else ""
     status_raw = m.group(2) if m else row.get("status", "")
+    area = _clean_md(m.group(1) if m else row.get("area", ""))
     meta = {
         "schema_version": SCHEMA_VERSION,
         "id": stem,
         "title": title,
         "date": date,
-        "area": _clean_md(m.group(1) if m else row.get("area", "")) or "other",
+        "area": area or "other",
         "status": _map_status(status_raw),
         "summary": _clean_md(row.get("summary", "")),
     }
@@ -818,15 +860,26 @@ def migrate_note(path, index_rows):
         candidate = skill_in_status.group(1)
     if candidate and candidate != "—":
         meta["candidate_skill"] = candidate
-    if not meta["summary"]:
-        problems.append("нет summary — допиши")
     if not meta_line:
         problems.append("нет строки **Date:** · **Area:** · **Status:** — area/status по индексу")
+    if not area:
+        problems.append("area не найдена — поставлено other")
+    whole = False   # строка метаданных легла в поля без остатка
+    if m:
+        dates = meta_line[:m.start()].split("**Date:**")[1]
+        tail = status_raw.lower()
+        known = _STATUS_RE.match(tail)
+        tail = tail[known.end():] if known else tail
+        if skill_in_status and skill_in_status.group(1) == candidate.strip("`"):
+            tail = tail.replace(skill_in_status.group().lower(), "")
+        whole = dates.strip().startswith(date) and not _DATES_ONLY.sub("", dates) and not tail.strip(" .()")
+    if meta_line and not whole:
+        problems.append("строка метаданных разобрана не полностью — оставлена в тексте заметки")
     body = text
-    if head:
+    if whole:
         # вырезаем ровно найденную строку метаданных в начале; остальное тело — байт в байт
         body = head.group(1) + "\n\n" + text[head.end():].lstrip("\n")
-    return dump_frontmatter(meta) + "\n" + body.lstrip("\n"), problems
+    return dump_frontmatter(meta) + "\n" + body.lstrip("\n"), meta, problems
 
 
 # ---------------------------------------------------------------------------
@@ -911,6 +964,11 @@ def cmd_touch(ctx, args):
             meta["status"] = args.status
         if args.upstream:
             meta["upstream"] = args.upstream
+        # не записываем то, что lint тут же объявит ошибкой
+        if meta.get("status") == "fixed-upstream" and not meta.get("upstream"):
+            raise FieldNotesError("fixed-upstream — только со ссылкой: добавь --upstream <URL issue или PR>")
+        if note.date() and note.date() > today():
+            raise FieldNotesError(f"{note.path.name}: date {note.get('date')} в будущем — поправь её в заметке")
         note.save(meta)
         write_index(ctx)
     print(note.path)
@@ -941,6 +999,7 @@ def cmd_lint(ctx, args):
 
 
 def cmd_search(ctx, args):
+    require_store(ctx)
     notes = load_notes(ctx)
     hits = search(notes, args.terms, args.limit, args.status, args.area)
     if args.json:
@@ -986,39 +1045,49 @@ def cmd_migrate(ctx, args):
     if not files:
         raise FieldNotesError(f"заметок нет в {notes_src}", EXIT_NOTFOUND)
     apply = args.apply
+    rows = read_legacy_index(index_src)
     if apply:
         ctx.require_writable("переписывать заметки")
         ctx.notes_dir.mkdir(parents=True, exist_ok=True)
-    rows = read_legacy_index(index_src)
-    stats = {"write": 0, "done": 0, "skip": 0}
+    stats = {"write": 0, "done": 0, "skip": 0, "todo": 0}
     lock = store_lock(ctx) if apply else None
     if lock:
         lock.__enter__()
     try:
         for path in files:
-            text, problems = migrate_note(path, rows)
+            text, meta, problems = migrate_note(path, rows)
             dest = ctx.notes_dir / path.name
             if text is None:
-                state = "уже в новом формате" if not problems else "ПРОПУЩЕНА: битый frontmatter"
-                stats["done" if not problems else "skip"] += 1
+                state = "ПРОПУЩЕНА"
+                stats["skip"] += 1
+            elif dest.exists() and Note(dest).text.lstrip("\ufeff") == text:
+                state = "уже в новом формате"
+                stats["done"] += 1
             elif dest.exists() and dest.resolve() != path.resolve():
-                state = "ПРОПУЩЕНА: в хранилище уже есть файл с этим именем"
+                state = "ПРОПУЩЕНА: в хранилище уже есть другой файл с этим именем"
                 stats["skip"] += 1
             else:
-                state = "переписана" if apply else "будет переписана"
+                state = "записана" if apply else "будет записана"
                 stats["write"] += 1
                 if apply:
                     atomic_write(dest, text)
+            missing = missing_fields(meta) if text is not None else []
+            if missing:
+                stats["todo"] += 1
+                problems = [*problems, *missing, "допиши руками"]
             extra = f" · {'; '.join(problems)}" if problems else ""
             print(f"{path.name}: {state}{extra}")
+        if apply and index_src.is_file() and index_src.resolve() != ctx.index_path.resolve():
+            save_old_index(ctx.store, index_src.read_text(encoding="utf-8"))
         if apply:
             write_index(ctx)
     finally:
         if lock:
             lock.__exit__(None, None, None)
     print(f"-- {len(files)} заметок: к записи {stats['write']} · уже готовы {stats['done']} · "
-          f"пропущено {stats['skip']}" + ("" if apply else " · пробный прогон, ничего не записано (--apply)"))
-    return EXIT_ERR if stats["skip"] else EXIT_OK
+          f"пропущено {stats['skip']} · дописать {stats['todo']}"
+          + ("" if apply else " · пробный прогон, ничего не записано (--apply)"))
+    return EXIT_ERR if stats["skip"] or stats["todo"] else EXIT_OK
 
 
 def build_parser():
@@ -1027,7 +1096,7 @@ def build_parser():
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--root", help="хранилище (по умолчанию $FIELD_NOTES_DIR или ~/.claude/field-notes)")
     common.add_argument("--read-only", action="store_true", help="ничего не записывать")
-    common.add_argument("--json", action="store_true", help="вывод для машины")
+    common.add_argument("--json", action="store_true", help="вывод для машины: root, search, list, lint")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("root", parents=[common], help="путь к хранилищу").set_defaults(fn=cmd_root)
     sub.add_parser("init", parents=[common], help="создать пустое хранилище").set_defaults(fn=cmd_init)
@@ -1044,8 +1113,8 @@ def build_parser():
     p.set_defaults(fn=cmd_touch)
     sub.add_parser("index", parents=[common], help="пересобрать INDEX.md").set_defaults(fn=cmd_index)
     sub.add_parser("lint", parents=[common], help="проверить заметки и индекс").set_defaults(fn=cmd_lint)
-    p = sub.add_parser("search", parents=[common], help="поиск с ранжированием")
-    p.add_argument("terms", nargs="+")
+    p = sub.add_parser("search", parents=[common], help="поиск с ранжированием", allow_abbrev=False)
+    p.add_argument("terms", nargs="*", help="слова; чужие флаги (--dry-run) — тоже слова, свои — после --")
     p.add_argument("--limit", type=int, default=8)
     p.add_argument("--status", choices=STATUSES)
     p.add_argument("--area")
@@ -1069,7 +1138,14 @@ def main(argv=None):
             stream.reconfigure(encoding="utf-8")
         except (AttributeError, ValueError):
             pass
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args, rest = parser.parse_known_args(argv)
+    if args.cmd == "search":   # `search --force-with-lease`: незнакомый флаг — это слово запроса
+        args.terms = args.terms + [word for word in rest if word != "--"]
+        if not args.terms:
+            parser.error("search: нужны слова запроса")
+    elif rest:
+        parser.error(f"незнакомые аргументы: {' '.join(rest)}")
     try:
         return args.fn(Context(args), args)
     except FieldNotesError as exc:
