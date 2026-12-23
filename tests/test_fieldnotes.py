@@ -585,6 +585,15 @@ class MaskAndLintGapsTest(StoreCase):
             "mysql --password=hunter2 -u root": "hunter2",
             "PGPASSWORD='two words' psql": "two words",
             "postgres://h/db?user=u&password=hunter2&ssl=1": "hunter2",
+            "mysql --password=Tr0ub(4dor -u root": "4dor",
+            "connect(password=SecretStr('hunter2'))": "hunter2",
+            'password="get(pass)"': "get(pass)",
+            # пароль, похожий на вызов функции
+            "password=Tr0ub(4dor)": "Tr0ub",
+            "mysql '--password=Tr0ub(4dor)' -u root": "Tr0ub",
+            "password=horse(battery)": "horse",
+            "password=getpass()hunter2": "hunter2",
+            "password=Tr0ub(4)dor": "dor",
         }
         for text, secret in cases.items():
             with self.subTest(text[:40]):
@@ -604,6 +613,16 @@ class MaskAndLintGapsTest(StoreCase):
         self.run_cli("index")
         self.assertEqual(self.lint_messages(), [])
         self.assertEqual(fn.mask(text), text)
+
+    def test_a_call_is_code_not_a_password(self):
+        for text in ("sign_in(password=getpass())", "sign_in(password=get_password(user))", "password = vault.read(path, key)",
+                     "password=getpass.getpass('Пароль: ')", 'password=input("Password: ")', "login({password=getPassword()})",
+                     "password=getpass().strip()", "сработал password=getpass(). Дальше"):
+            with self.subTest(text):
+                shutil.rmtree(self.store, ignore_errors=True)
+                self.write_note("2026-09-01-a", body=f"# Заголовок\n\n`{text}`\n")
+                self.assertEqual([m for m in self.lint_messages() if "секрет" in m], [])
+                self.assertEqual(fn.mask(text), text)
 
     def test_user_name_mask_does_not_eat_the_sentence(self):
         for text, want in (
