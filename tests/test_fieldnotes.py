@@ -588,6 +588,12 @@ class MaskAndLintGapsTest(StoreCase):
             "mysql --password=Tr0ub(4dor -u root": "4dor",
             "connect(password=SecretStr('hunter2'))": "hunter2",
             'password="get(pass)"': "get(pass)",
+            # пароль, похожий на вызов функции
+            "password=Tr0ub(4dor)": "Tr0ub",
+            "mysql '--password=Tr0ub(4dor)' -u root": "Tr0ub",
+            "password=horse(battery)": "horse",
+            "password=getpass()hunter2": "hunter2",
+            "password=Tr0ub(4)dor": "dor",
         }
         for text, secret in cases.items():
             with self.subTest(text[:40]):
@@ -610,7 +616,8 @@ class MaskAndLintGapsTest(StoreCase):
 
     def test_a_call_is_code_not_a_password(self):
         for text in ("sign_in(password=getpass())", "sign_in(password=get_password(user))", "password = vault.read(path, key)",
-                     "password=getpass.getpass('Пароль: ')", 'password=input("Password: ")'):
+                     "password=getpass.getpass('Пароль: ')", 'password=input("Password: ")', "login({password=getPassword()})",
+                     "password=getpass().strip()", "сработал password=getpass(). Дальше"):
             with self.subTest(text):
                 shutil.rmtree(self.store, ignore_errors=True)
                 self.write_note("2026-09-01-a", body=f"# Заголовок\n\n`{text}`\n")
