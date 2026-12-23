@@ -50,10 +50,12 @@ SECRET_PATTERNS = [
     ("токен Telegram-бота", re.compile(r"(?:(?<![\w-])|(?<=bot))\d{8,10}(?::|%3[Aa])" + _TOK + r"{35}(?!" + _TOK + r")")),
     ("Bearer-токен", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{20,}")),
     ("Basic-авторизация", re.compile(r"""(?i)(?P<keep>\bauthorization["']?\s*[:=]\s*["']?basic\s+)[A-Za-z0-9+/=_-]{8,}""")),
-    # значение-подстановка ($VAR, <…>, ***, None, os.environ…) — не секрет
+    # значение-подстановка ($VAR, <…>, ***, None, os.environ…) — не секрет; вызов функции — тоже, кроме вызова
+    # со строкой внутри (SecretStr("…")): строка и бывает паролем, у getpass и input она — приглашение
     ("пароль", re.compile(r"""(?i)(?P<keep>(?:password|passwd)\s*=(?!=)\s*)"""
                           r"""(?!["']?(?:[$<*%{.…]|(?:none|null|true|false)\b|os\.|process\.env))"""
-                          r"""(?:"[^"\n]+"|'[^'\n]+'|[^\s"'`&;,|<>)]+)""")),
+                          r"""(?!(?:[a-z_][\w.]*\([^()"'\n]*\)|(?:getpass\.)?getpass\([^()\n]*\)|input\([^()\n]*\)))"""
+                          r"""(?:"[^"\n]+"|'[^'\n]+'|[a-z_][\w.]*\(\s*(?:"[^"\n]*"|'[^'\n]*')|[^\s"'`&;,|<>)]+)""")),
     ("JWT", re.compile(r"(?<![\w-])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
 ]
 PEM_BLOCK = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)",

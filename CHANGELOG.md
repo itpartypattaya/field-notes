@@ -18,7 +18,8 @@ Fixes from three independent code reviews.
   skipped with a reason; skipped notes and unfilled required fields give exit code 1.
 - **Masking and `lint`**: Telegram bot tokens inside Bot API URLs, `npm_…`, `Authorization: Basic`,
   `password=…`. A user name with spaces no longer swallows the words after the path. `lint` may report
-  secrets in old notes that it did not see before.
+  secrets in old notes that it did not see before. A function call (`password=getpass()`) is not a
+  password; a string passed to one (`password=SecretStr("…")`) is.
 - **`lint`** does not check UNC links (`\\server\share`): the check could reach the network.
 - **`touch`** refuses `fixed-upstream` without an `upstream` link and a note dated in the future.
 - **`grep` and `search`** accept strings that start with a dash (`--dry-run`) and the `--` separator.

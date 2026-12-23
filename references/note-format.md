@@ -45,7 +45,7 @@
 без `upstream`, похожее на секрет (ключи `sk-`, `sk_live_`, `gh*_`, `github_pat_`, `glpat-`, `xox*`,
 `npm_`, AWS, Google API, токен бота Telegram (и внутри URL Bot API), `Authorization: Basic`, Bearer,
 JWT, `password=…`, приватный ключ), устаревший индекс. Подстановка вместо пароля (`password=$PASS`,
-`password=<…>`, `password=***`) секретом не считается.
+`password=<…>`, `password=***`) и вызов функции (`password=getpass()`) секретом не считаются.
 Предупреждения: заглушки шаблона, H1 ≠ `title`, пустой раздел, `needs-verification` дольше 30 дней,
 битая относительная ссылка (абсолютные и сетевые пути не проверяются), один slug у двух заметок, имя файла не по образцу.
 
