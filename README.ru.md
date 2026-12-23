@@ -25,7 +25,7 @@ git clone https://github.com/itpartypattaya/field-notes.git
 Windows:
 
 ```
-pwsh -File install.ps1
+powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
 Linux / macOS:
@@ -38,10 +38,20 @@ sh install.sh
 для тех агентов, что установлены, и заводит пустое хранилище, если его ещё нет. Обновление —
 `git pull` в этом каталоге, оба агента подхватят.
 
+Повторный запуск безопасен. Если в каталоге скиллов уже стоит ссылка в другое место, её заменит
+`-Force` (`--force` у `install.sh`). Настоящую папку установщик не удаляет никогда, даже с этим
+флагом: в ней могут быть твои правки — убери её сам и запусти установщик ещё раз. Клон, который уже
+лежит в каталоге скиллов одного агента, остаётся на месте, а второй агент подключается к нему.
+
 Нужен **Python 3.9+** (только стандартная библиотека). `fn.sh` сам выбирает интерпретатор:
 `$FIELD_NOTES_PYTHON` → `py -3` → `python3` → `python`, каждый пробует запуском — заглушка
 `python3` из Microsoft Store в PATH есть, но не работает. Без Python остаются `root`, `init`,
-`new`, `grep` и `list`.
+`new`, `grep` и `list`. В `$FIELD_NOTES_PYTHON` может быть путь с пробелами или команда вида
+`py -3.12`.
+
+В Windows для `fn.sh` нужен `sh` из Git for Windows, а в PATH его обычно нет. Claude Code запускает
+Git Bash сам; Codex выполняет команды в PowerShell, поэтому без `sh` он вызывает тот же скрипт
+напрямую: `py -3 scripts\fieldnotes.py search <слова…>`. Так работает всё, кроме `grep`.
 
 ## Как устроено хранилище
 
@@ -96,7 +106,7 @@ sh install.sh
 
 ```bash
 sh scripts/fn.sh search <слова…>        # поиск с ранжированием (--status, --area, --json)
-sh scripts/fn.sh grep '<строка>'         # сырой поиск точной строки
+sh scripts/fn.sh grep '<строка>'         # сырой поиск точной строки, в том числе --dry-run
 sh scripts/fn.sh new <slug> --title "…" --area "…"
 sh scripts/fn.sh index                  # пересобрать INDEX.md
 sh scripts/fn.sh lint                   # проверить хранилище
@@ -107,7 +117,7 @@ sh scripts/fn.sh migrate --from <root> [--apply]   # переход со ста�
 ```
 
 `--read-only` у любой команды гарантирует, что ничего не будет записано; `--json` — вывод для
-машины. Сети скрипт не касается.
+машины у `root`, `search`, `list` и `lint`. Сети скрипт не касается.
 
 ## Переход с 1.x
 
@@ -119,6 +129,10 @@ sh scripts/fn.sh migrate --from ~/.claude/field-notes            # пробны�
 sh scripts/fn.sh migrate --from ~/.claude/field-notes --apply
 sh scripts/fn.sh lint
 ```
+
+Ненулевой код возврата — какая-то заметка пропущена или в ней не хватает обязательного поля; какая —
+видно в отчёте. Метаданные, которые не легли в новые поля, остаются в тексте заметки, а индекс,
+который вели руками, сохраняется рядом с новым как `INDEX.old.md`.
 
 Имена файлов не меняются, поэтому ссылки на заметки из других мест остаются рабочими. Что
 куда переезжает — в [`references/note-format.md`](references/note-format.md).

@@ -4,7 +4,7 @@
 #   sh fn.sh root                       корень хранилища
 #   sh fn.sh init                       создать пустое хранилище (INDEX.md + notes/)
 #   sh fn.sh new <slug> [--title "…"]   заметка по шаблону с сегодняшней датой
-#   sh fn.sh grep <текст>               сырой поиск строки по индексу и заметкам
+#   sh fn.sh grep [--] <текст>          сырой поиск строки по индексу и заметкам
 #   sh fn.sh search <слова…>            поиск с ранжированием (title > tags > area/summary > тело)
 #   sh fn.sh list                       последние заметки по дате правки
 #   sh fn.sh index | lint               пересобрать INDEX.md | проверить хранилище
@@ -23,29 +23,45 @@ TEMPLATE="$SELF_DIR/../assets/note-template.md"
 
 # Python: $FIELD_NOTES_PYTHON -> py -3 (Windows) -> python3 -> python. Каждый кандидат запускается
 # пробно: python3 из WindowsApps — заглушка магазина, которая есть в PATH, но не работает.
+# $FIELD_NOTES_PYTHON — путь (в нём бывают пробелы) или команда с аргументами вида «py -3.12».
+PY_CHECK='import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)'
+PY=""
+PY_IS_PATH=""
 find_python() {
+  if [ -n "${FIELD_NOTES_PYTHON:-}" ] && "$FIELD_NOTES_PYTHON" -c "$PY_CHECK" >/dev/null 2>&1; then
+    PY=$FIELD_NOTES_PYTHON
+    PY_IS_PATH=1
+    return 0
+  fi
   for cand in "${FIELD_NOTES_PYTHON:-}" "py -3" python3 python; do
     [ -n "$cand" ] || continue
-    if $cand -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1; then
-      printf '%s\n' "$cand"
+    # shellcheck disable=SC2086  # "py -3" — две части намеренно
+    if $cand -c "$PY_CHECK" >/dev/null 2>&1; then
+      PY=$cand
       return 0
     fi
   done
   return 1
 }
 
+# Тот же домашний каталог, что у fieldnotes.py: Python в Windows берёт USERPROFILE, а HOME в Git Bash
+# может вести в другое место — тогда grep и root смотрели бы не в то хранилище, куда пишет new.
 fn_home() {
-  if [ -n "${HOME:-}" ]; then
-    printf '%s\n' "$HOME"
-  elif [ -n "${USERPROFILE:-}" ]; then
-    printf '%s\n' "$USERPROFILE"
-  else
+  if [ -n "${USERPROFILE:-}" ]; then
+    case "$(uname -s)" in
+      MINGW*|MSYS*|CYGWIN*) cygpath -u "$USERPROFILE"; return ;;
+    esac
+  fi
+  if [ -z "${HOME:-}" ]; then
     echo "fn.sh: не найден домашний каталог (HOME/USERPROFILE)" >&2
     exit 1
   fi
+  printf '%s\n' "$HOME"
 }
 
-# Общие флаги разбираем и в sh: --root, --read-only, --json (Python разбирает их сам)
+# Общие флаги разбираем и в sh: --root, --read-only, --json (Python разбирает их сам).
+# У grep всё остальное — искомая строка, даже с дефиса (`--dry-run`); после `--` строкой будет и
+# имя собственного флага: `grep -- --json`.
 ROOT_OPT=""
 READ_ONLY=""
 AS_JSON=""
@@ -57,7 +73,8 @@ parse_flags() {
       --root=*) ROOT_OPT=${1#--root=} ;;
       --read-only) READ_ONLY=1 ;;
       --json) AS_JSON=1 ;;
-      -*) ;;
+      --) shift; [ -n "$POS1" ] || POS1=${1:-}; return ;;
+      -*) [ "$cmd" != grep ] || [ -n "$POS1" ] || POS1=$1 ;;
       *) [ -n "$POS1" ] || POS1=$1 ;;
     esac
     shift
@@ -65,14 +82,12 @@ parse_flags() {
 }
 
 fn_root() {
-  if [ -n "$ROOT_OPT" ]; then
-    printf '%s\n' "$ROOT_OPT"
-    return
-  fi
-  if [ -n "${FIELD_NOTES_DIR:-}" ]; then
-    printf '%s\n' "$FIELD_NOTES_DIR"
-    return
-  fi
+  explicit=${ROOT_OPT:-${FIELD_NOTES_DIR:-}}
+  case "$explicit" in
+    "") ;;
+    "~/"*) printf '%s/%s\n' "$(fn_home)" "${explicit#??}"; return ;;   # как expanduser в fieldnotes.py
+    *) printf '%s\n' "$explicit"; return ;;
+  esac
   home=$(fn_home)
   if [ -d "$home/.claude/field-notes" ]; then
     printf '%s\n' "$home/.claude/field-notes"
@@ -93,12 +108,16 @@ fn_grep() {
     exit 2
   fi
   root=$(fn_root)
-  [ -d "$root" ] || { echo "хранилища нет: $root (fn.sh init)" >&2; exit 4; }
+  set --
+  for path in "$root/INDEX.md" "$root/notes"; do
+    [ ! -e "$path" ] || set -- "$@" "$path"
+  done
+  [ $# -gt 0 ] || { echo "хранилища нет: $root (fn.sh init)" >&2; exit 4; }
   # строка ищется буквально: спецсимволы BRE экранируются («[x]» — это «[x]», а не класс символов).
   # Не `grep -iF`: GNU grep 3.0 из Git for Windows на нём падает (Aborted, код 134) на кириллице.
   pat=$(printf '%s' "$POS1" | sed 's/[][\\.*^$]/\\&/g')
   set +e
-  grep -rin -- "$pat" "$root/INDEX.md" "$root/notes"
+  grep -rinH -- "$pat" "$@"
   rc=$?
   set -e
   case $rc in
@@ -116,6 +135,8 @@ fallback_init() {
   mkdir -p "$root/notes"
   if [ ! -f "$root/INDEX.md" ]; then
     ( set -C; printf '# Field Notes\n\nИндекс собирает `fieldnotes.py index` (нужен Python).\n' > "$root/INDEX.md" ) 2>/dev/null || true
+    # не создали: либо успел параллельный вызов (файл есть), либо запись не удалась
+    [ -f "$root/INDEX.md" ] || { echo "fn.sh: не удалось создать $root/INDEX.md" >&2; exit 1; }
   fi
   printf '%s\n' "$root"
 }
@@ -126,7 +147,7 @@ fallback_new() {
   case "$slug" in
     ""|-*|*[!a-z0-9-]*) echo "usage: fn.sh new <slug>: латиница в нижнем регистре, цифры и '-'" >&2; exit 2 ;;
   esac
-  root=$(fallback_init)
+  root=$(fallback_init) || exit 1
   date=$(date +%F)
   path="$root/notes/$date-$slug.md"
   if ls "$root/notes/"*"-$slug.md" >/dev/null 2>&1; then
@@ -163,8 +184,9 @@ case "$cmd" in
   ""|-h|--help|help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
 esac
 
-if [ -z "${FIELD_NOTES_NO_PYTHON:-}" ] && PY=$(find_python); then   # FIELD_NOTES_NO_PYTHON — для тестов
-  # shellcheck disable=SC2086  # "py -3" — две части намеренно
+if [ -z "${FIELD_NOTES_NO_PYTHON:-}" ] && find_python; then   # FIELD_NOTES_NO_PYTHON — для тестов
+  [ -z "$PY_IS_PATH" ] || exec "$PY" "$PY_SCRIPT" "$cmd" "$@"
+  # shellcheck disable=SC2086
   exec $PY "$PY_SCRIPT" "$cmd" "$@"
 fi
 

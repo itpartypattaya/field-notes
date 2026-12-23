@@ -24,7 +24,7 @@ git clone https://github.com/itpartypattaya/field-notes.git
 Windows:
 
 ```
-pwsh -File install.ps1
+powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
 Linux / macOS:
@@ -37,10 +37,20 @@ The installer creates a junction (symlink) at `~/.claude/skills/field-notes` and
 `~/.codex/skills/field-notes` for whichever agents are installed, and creates an empty store if
 there is none. To update, `git pull` in this folder; both agents pick it up.
 
+Running it again is safe. If a skill folder already holds a link to another place, `-Force`
+(`--force` for `install.sh`) replaces the link. A real folder is never deleted, even with force: it
+may hold your own changes, so move it away yourself and run the installer again. A clone that already
+lives in one agent's skill folder stays there, and the other agent is linked to it.
+
 Requires **Python 3.9+** (standard library only). `fn.sh` picks the interpreter itself:
 `$FIELD_NOTES_PYTHON` → `py -3` → `python3` → `python`, test-running each one — the Microsoft
 Store `python3` stub is on PATH but does not work. Without Python only `root`, `init`, `new`,
-`grep` and `list` remain.
+`grep` and `list` remain. `$FIELD_NOTES_PYTHON` may be a path with spaces or a command such as
+`py -3.12`.
+
+On Windows `fn.sh` needs `sh` from Git for Windows, which is usually not on PATH. Claude Code runs Git
+Bash by itself; Codex runs commands in PowerShell, so when `sh` is not found it calls the same script
+directly: `py -3 scripts\fieldnotes.py search <words…>`. Everything except `grep` works this way.
 
 ## The store
 
@@ -97,7 +107,7 @@ pointed. The skill text is in Russian; trigger phrases work in any language.
 
 ```bash
 sh scripts/fn.sh search <words…>        # ranked search (--status, --area, --json)
-sh scripts/fn.sh grep '<string>'         # raw search for an exact string
+sh scripts/fn.sh grep '<string>'         # raw search for an exact string, --dry-run included
 sh scripts/fn.sh new <slug> --title "…" --area "…"
 sh scripts/fn.sh index                  # rebuild INDEX.md
 sh scripts/fn.sh lint                   # check the store
@@ -107,8 +117,8 @@ sh scripts/fn.sh list | root | init
 sh scripts/fn.sh migrate --from <root> [--apply]   # move from the 1.x format
 ```
 
-`--read-only` on any command guarantees nothing is written; `--json` gives machine output. The
-script never touches the network.
+`--read-only` on any command guarantees nothing is written; `--json` gives machine output for `root`,
+`search`, `list` and `lint`. The script never touches the network.
 
 ## Moving from 1.x
 
@@ -120,6 +130,10 @@ sh scripts/fn.sh migrate --from ~/.claude/field-notes            # dry run
 sh scripts/fn.sh migrate --from ~/.claude/field-notes --apply
 sh scripts/fn.sh lint
 ```
+
+The exit code is non-zero when a note was skipped or still lacks a required field; the report says
+which. Metadata that did not fit the new fields stays in the note's text, and the hand-kept index is
+saved next to the new one as `INDEX.old.md`.
 
 File names do not change, so links to notes from elsewhere keep working. What moves where is in
 [`references/note-format.md`](references/note-format.md).
