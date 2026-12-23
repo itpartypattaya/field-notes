@@ -10,6 +10,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 WINDOWS = os.name == "nt"
+TMP_PREFIX = "fn-install-"
 
 
 def make_link(target, link):
@@ -21,6 +22,27 @@ def make_link(target, link):
         os.symlink(target, link, target_is_directory=True)
 
 
+def copy_tree(src, dst):
+    """Копия репозитория для установщика. Временная папка может лежать внутри него (TMPDIR в репозитории): без
+    TMP_PREFIX копия копировала бы саму себя, пока не кончится длина пути."""
+    shutil.copytree(src, dst, ignore=shutil.ignore_patterns(".git", "docs", "tests", "__pycache__", TMP_PREFIX + "*"))
+
+
+class CopyTreeTest(unittest.TestCase):
+    def test_a_temp_folder_inside_the_repository_is_not_copied_into_itself(self):
+        base = Path(tempfile.mkdtemp(prefix=TMP_PREFIX))
+        self.addCleanup(shutil.rmtree, base, ignore_errors=True)
+        src = base / "src"
+        (src / "scripts").mkdir(parents=True)
+        (src / "scripts" / "fn.sh").write_text("echo", encoding="utf-8")
+        tmp = src / "t" / (TMP_PREFIX + "one")
+        tmp.mkdir(parents=True)  # есть до копирования, как после mkdtemp
+        dst = tmp / "my repos" / "field-notes"
+        copy_tree(src, dst)
+        self.assertTrue((dst / "scripts" / "fn.sh").is_file())
+        self.assertEqual(list((dst / "t").iterdir()), [])
+
+
 class InstallerCases:
     """Общие сценарии; как запустить установщик, задают наследники."""
 
@@ -30,17 +52,15 @@ class InstallerCases:
         raise NotImplementedError
 
     def setUp(self):
-        self.tmp = Path(os.path.realpath(tempfile.mkdtemp(prefix="fn-install-")))
+        self.tmp = Path(os.path.realpath(tempfile.mkdtemp(prefix=TMP_PREFIX)))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)  # и когда падает сам setUp
         self.home = self.tmp / "First Last"
         for agent in (".claude", ".codex"):
             (self.home / agent).mkdir(parents=True)
         self.repo = self.copy_repo(self.tmp / "my repos" / "field-notes")
 
-    def tearDown(self):
-        shutil.rmtree(self.tmp, ignore_errors=True)
-
     def copy_repo(self, dst):
-        shutil.copytree(REPO, dst, ignore=shutil.ignore_patterns(".git", "docs", "tests", "__pycache__"))
+        copy_tree(REPO, dst)
         (dst / "local-edit.txt").write_text("моя правка", encoding="utf-8")
         return dst
 
