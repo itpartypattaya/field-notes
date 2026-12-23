@@ -500,7 +500,7 @@ class MigrateLossesTest(StoreCase):
         self.assertEqual((src / "INDEX.old.md").read_text(encoding="utf-8"), self.INDEX)
         self.migrate(src, "--apply")                                 # повтор копию не портит и не плодит
         self.assertEqual((src / "INDEX.old.md").read_text(encoding="utf-8"), self.INDEX)
-        self.assertEqual([p.name for p in src.glob("INDEX*")], ["INDEX.md", "INDEX.old.md"])
+        self.assertEqual(sorted(p.name for p in src.glob("INDEX*")), ["INDEX.md", "INDEX.old.md"])
 
     def test_plain_index_command_does_not_drop_handmade_table(self):
         src = self.legacy({"2026-09-11-bug": "# Баг\n- **Date:** 2026-09-11 · **Area:** git · **Status:** active\n"})
